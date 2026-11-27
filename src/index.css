@@ -1,0 +1,6 @@
+* { box-sizing: border-box; }
+html { min-width: 320px; min-height: 100%; background: #e9ece6; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+#root { min-height: 100vh; }
+button, input, select { font: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #a9812f; outline-offset: 3px; }

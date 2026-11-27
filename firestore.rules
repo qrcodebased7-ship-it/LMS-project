@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasRole(role) {
+      return signedIn() && request.auth.token.role == role;
+    }
+
+    function isStaff() {
+      return hasRole('faculty') || hasRole('admin');
+    }
+
+    function isAdmin() {
+      return hasRole('admin');
+    }
+
+    match /users/{userId} {
+      allow get, list: if signedIn()
+        && resource.data.email == request.auth.token.email;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (hasRole('student')
+          && resource.data.email == request.auth.token.email
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'photoURL'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 100
+          && (!request.resource.data.keys().hasAny(['photoURL'])
+            || request.resource.data.photoURL is string));
+    }
+
+    match /books/{bookId} {
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableCopies'])
+        && request.resource.data.availableCopies == resource.data.availableCopies - 1
+      );
+    }
+
+    match /borrowRequests/{requestId} {
+      allow create: if hasRole('student')
+        && request.resource.data.studentUid == request.auth.uid
+        && request.resource.data.studentEmail == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.token is string
+        && request.resource.data.token.size() >= 32
+        && request.resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.expiresAt <= request.time.toMillis() + 300000;
+
+      allow read: if isStaff()
+        || (signedIn() && resource.data.studentUid == request.auth.uid);
+
+      allow update: if isStaff()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'approvedAt', 'transactionId', 'dueAt'])
+        || (signedIn()
+          && resource.data.studentUid == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+
+      allow delete: if false;
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isStaff()
+        || (signedIn() && resource.data.studentUid == request.auth.uid);
+
+      allow create: if isStaff()
+        && request.resource.data.action == 'borrow'
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.status == 'borrowed'
+        && getAfter(
+          /databases/$(database)/documents/borrowRequests/$(request.resource.data.requestId)
+        ).data.status == 'approved'
+        && getAfter(
+          /databases/$(database)/documents/borrowRequests/$(request.resource.data.requestId)
+        ).data.transactionId == transactionId;
+
+      allow update, delete: if false;
+    }
+  }
+}
